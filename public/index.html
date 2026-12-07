@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="gr-versao" content="2026-11-19.2">
+<meta name="gr-versao" content="2026-12-07.1">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MODO · RIR — Sistema de Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18119,6 +18119,34 @@ if (typeof dashRender === 'function') dashRender();
     var rec=(window.FRETES_PREVISTOS||[]).find(function(r){ return _frKey(r.ctrCompra)===_frKey(compraN) && _frKey(r.ctrVenda)===_frKey(vendaN); });
     return rec ? { id:rec.id, valor:Number(rec.valor)||0 } : null;
   }
+  // Frete previsto vindo das BOLETAS dos contratos amarrados (campo "Frete" da boleta = freteRsPorTon).
+  // Regra: usa o da boleta de COMPRA se preenchido; senão o da boleta de VENDA (uma pode estar e a outra não).
+  var _frBolCache = {}, _frCtrCache = {};
+  function _frContrato(id){
+    if (!id) return null;
+    return _c.contratos.find(function (c) { return c.id === id; }) || _frCtrCache[id] || null;
+  }
+  async function _frCarregarBoletas(amarrs){
+    // contratos fora da lista paginada → busca individual
+    var ctrIds = [];
+    amarrs.forEach(function (a) { [a.compraContratoId, a.ehRemessa ? a.remessaContratoId : a.vendaContratoId].forEach(function (id) { if (id && !_frContrato(id) && !(id in _frCtrCache) && ctrIds.indexOf(id) < 0) ctrIds.push(id); }); });
+    await Promise.all(ctrIds.map(async function (id) {
+      try { var r = await window.apiFetch('/contratos/' + id); _frCtrCache[id] = r.ok ? await r.json() : null; } catch (e) { _frCtrCache[id] = null; }
+    }));
+    var bolIds = [];
+    amarrs.forEach(function (a) { [a.compraContratoId, a.ehRemessa ? a.remessaContratoId : a.vendaContratoId].forEach(function (id) { var c = _frContrato(id); if (c && c.boletaId && !(c.boletaId in _frBolCache) && bolIds.indexOf(c.boletaId) < 0) bolIds.push(c.boletaId); }); });
+    await Promise.all(bolIds.map(async function (id) {
+      try { var r = await window.apiFetch('/comercial/boletas/' + id); _frBolCache[id] = r.ok ? await r.json() : null; } catch (e) { _frBolCache[id] = null; }
+    }));
+  }
+  function _frPrevistoBoleta(a){
+    var cc = _frContrato(a.compraContratoId), dc = _frContrato(a.ehRemessa ? a.remessaContratoId : a.vendaContratoId);
+    var bc = cc && cc.boletaId ? _frBolCache[cc.boletaId] : null, bv = dc && dc.boletaId ? _frBolCache[dc.boletaId] : null;
+    var vc = bc ? Number(bc.freteRsPorTon) || 0 : 0, vv = bv ? Number(bv.freteRsPorTon) || 0 : 0;
+    if (vc > 0) return { valor: vc, lado: 'compra', boleta: bc.numero || '' };
+    if (vv > 0) return { valor: vv, lado: 'venda', boleta: bv.numero || '' };
+    return null;
+  }
   // Frete de FATURAMENTO da amarração = frete lançado/aprovado (freteRsPorTon).
   function _frFaturamentoDe(amId){
     var f=_c.fretes.find(function(x){ return x.amarracaoId===amId; });
@@ -18129,11 +18157,13 @@ if (typeof dashRender === 'function') dashRender();
     var box = document.getElementById('fr-lista'); if (!box) return;
     await load();
     if (typeof window.fpLoad === 'function') { try { await window.fpLoad(); } catch (e) {} }
+    _frBolCache = {}; _frCtrCache = {}; // sempre relê as boletas (o frete pode ter sido editado)
+    await _frCarregarBoletas(_c.amarr);
     var brl = function(v){ return 'R$ ' + (Number(v)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}) + '/t'; };
     var rows = _c.amarr.map(function (a) {
       var destNum = a.ehRemessa ? a.remessaNumero : a.vendaNumero;
       var destEmp = a.ehRemessa ? a.remessaContraparte : a.vendaContraparte;
-      var prev = _frPrevistoDe(a.compraNumero, destNum);
+      var prev = _frPrevistoBoleta(a) || _frPrevistoDe(a.compraNumero, destNum);
       var fat = _frFaturamentoDe(a.id);
       var liberado = !!(fat && fat.status === 'APROVADO');
       return '<tr style="border-bottom:1px solid var(--n50)">'
@@ -18152,11 +18182,13 @@ if (typeof dashRender === 'function') dashRender();
   };
 
   // Pop-up: dois fretes (previsto → CT-e ; faturamento → embarque).
-  window.frLiberarModal = function (amId) {
+  window.frLiberarModal = async function (amId) {
     var a = _c.amarr.find(function (x) { return x.id === amId; });
     if (!a) { toast('Amarração não encontrada.', 'ti-alert-triangle'); return; }
     var _destN = a.ehRemessa ? a.remessaNumero : a.vendaNumero;
-    var prev = _frPrevistoDe(a.compraNumero, _destN);
+    await _frCarregarBoletas([a]);
+    var prevBol = _frPrevistoBoleta(a);
+    var prev = prevBol || _frPrevistoDe(a.compraNumero, _destN);
     var fat = _frFaturamentoDe(amId);
     window._frLiberarAmId = amId;
     var old = document.getElementById('modal-frlib-bg'); if (old) old.remove();
@@ -18170,7 +18202,10 @@ if (typeof dashRender === 'function') dashRender();
       + '<button class="btn sm" onclick="document.getElementById(\'modal-frlib-bg\').remove()" style="font-size:16px;padding:2px 9px">×</button></div>'
       + '<div style="padding:16px 20px">'
       + '<label style="font-size:11px;font-weight:800;color:var(--dark);display:block;margin-bottom:5px"><i class="ti ti-file-invoice" style="font-size:12px;color:var(--blue)"></i> Frete previsto (R$/t) <span style="font-weight:600;color:var(--n500)">— segue para o CT-e (pagamento)</span></label>'
-      + '<input id="frlib-previsto" type="number" step="0.01" min="0" class="inp" style="width:160px" value="' + (prev ? prev.valor : '') + '" placeholder="R$/t">'
+      + '<input id="frlib-previsto" type="number" step="0.01" min="0" class="inp" style="width:160px" value="' + (prev ? prev.valor : '') + '" placeholder="R$/t"' + (prevBol ? ' readonly title="Puxado da boleta — para alterar, edite o frete na boleta"' : '') + '>'
+      + (prevBol
+        ? '<div style="font-size:9px;color:var(--n500);margin-top:4px"><i class="ti ti-link" style="font-size:10px"></i> Puxado da boleta de <b>' + prevBol.lado + '</b>' + (prevBol.boleta ? ' <span class="mono">' + esc(prevBol.boleta) + '</span>' : '') + '. Para alterar, edite o frete na boleta.</div>'
+        : '<div style="font-size:9px;color:var(--n500);margin-top:4px">Nenhuma boleta (compra ou venda) desta amarração tem frete previsto preenchido — informe manualmente.</div>')
       + '<label style="font-size:11px;font-weight:800;color:var(--dark);display:block;margin:16px 0 5px"><i class="ti ti-receipt" style="font-size:12px;color:var(--green)"></i> Frete para faturamento (R$/t) <span style="font-weight:600;color:var(--n500)">— vai para o Embarque (CSC)</span></label>'
       + '<input id="frlib-faturamento" type="number" step="0.01" min="0" class="inp" style="width:160px" value="' + (fat ? fat.valor : '') + '" placeholder="R$/t"' + (fat ? ' readonly title="Já lançado — não é possível relançar"' : '') + '>'
       + (fat ? '<div style="font-size:9px;color:var(--n500);margin-top:4px">O frete de faturamento já foi lançado nesta amarração. Você pode ajustar apenas o frete previsto.</div>' : '')
@@ -18180,7 +18215,7 @@ if (typeof dashRender === 'function') dashRender();
       + '<button class="btn primary" onclick="frLiberarConfirmar()"><i class="ti ti-check"></i> Liberar frete</button></div>'
       + '</div>';
     document.body.appendChild(bg);
-    var f = document.getElementById('frlib-previsto'); if (f) f.focus();
+    var f = document.getElementById(prevBol ? 'frlib-faturamento' : 'frlib-previsto'); if (f && !f.readOnly) f.focus();
   };
 
   window.frLiberarConfirmar = async function () {
