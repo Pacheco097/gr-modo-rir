@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="gr-versao" content="2026-12-07.1">
+<meta name="gr-versao" content="2026-12-07.2">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MODO · RIR — Sistema de Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -6972,10 +6972,12 @@ function selecionarContraparte(cod) {
   if (!c) return;
   const nomeEl  = document.getElementById('b-contraparte-nome');
   const docEl   = document.getElementById('b-doc');
+  const ieEl    = document.getElementById('b-ie');
   const munEl   = document.getElementById('b-municipio-cidade');
   const ufEl    = document.getElementById('b-municipio');
   if (nomeEl) nomeEl.value = c.nome;
   if (docEl)  docEl.value  = c.doc || '';
+  if (ieEl)   ieEl.value   = c.ie  || '';
   if (munEl)  munEl.value  = c.mun || '';
   if (ufEl)   ufEl.value   = c.uf  || '';
   const box = document.getElementById('b-contraparte-sugestoes');
@@ -7876,7 +7878,8 @@ const STATUS_BOLETA_CFG = {
 
 function atualizarBotoesAcao() {
   const st = boletaAtualStatus;
-  const editavel = (st === 'Rascunho' || st === 'Em Fixação');
+  // Boletas pendentes/aprovadas/vinculadas também podem ser editadas (a edição fica registrada).
+  const editavel = (st === 'Rascunho' || st === 'Em Fixação' || st === 'Pendente' || st === 'Aprovada' || st === 'CT Vinculado');
   document.getElementById('btn-salvar-boleta').style.display  = editavel ? '' : 'none';
   document.getElementById('btn-enviar-aprov').style.display   = (st === 'Rascunho') ? '' : 'none';
   document.getElementById('btn-cancelar-boleta').style.display = (st === 'Rascunho' || st === 'Pendente' || st === 'Em Fixação') ? '' : 'none';
@@ -14260,6 +14263,7 @@ if (typeof dashRender === 'function') dashRender();
       nome: p.nome,
       tipo: ENUM_TO_TIPO[p.tipo] || p.tipo,
       doc: p.documento,
+      ie: p.inscricaoEstadual || '',
       uf: p.uf || '',
       mun: p.municipio || '—',
       tel: p.telefone || '—',
@@ -15268,6 +15272,21 @@ if (typeof dashRender === 'function') dashRender();
     CANCELADA: '#F3F4F6|#6B7280', CONTRATO_VINCULADO: '#DBEAFE|#1E3A8A',
   };
 
+  // "Editada em dd/mm/aaaa hh:mm por Fulano" (só quando houve edição após sair do Rascunho)
+  function escB(s) { return typeof rgEsc === 'function' ? rgEsc(s) : (s == null ? '' : String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; })); }
+  function fmtEdicao(iso) { try { return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+  function edicaoHtml(d) {
+    if (!d || !d.ultimaEdicaoEm) return '';
+    return '<div style="font-size:9px;color:var(--n500);margin-top:3px;white-space:nowrap" title="Alterado: ' + escB(d.ultimaEdicaoCampos || '') + '">'
+      + '<i class="ti ti-pencil" style="font-size:10px"></i> Editada ' + fmtEdicao(d.ultimaEdicaoEm)
+      + (d.ultimaEdicaoPor ? ' · ' + escB(d.ultimaEdicaoPor) : '') + '</div>';
+  }
+  window.boletaEdicaoTexto = function (d) {
+    if (!d || !d.ultimaEdicaoEm) return '';
+    return 'Última edição: ' + fmtEdicao(d.ultimaEdicaoEm) + (d.ultimaEdicaoPor ? ' por ' + d.ultimaEdicaoPor : '')
+      + (d.ultimaEdicaoCampos ? ' (' + d.ultimaEdicaoCampos + ')' : '');
+  };
+
   async function carregarBoletasBackend() {
     var tbody = document.getElementById('boletas-tbody');
     if (!tbody) return;
@@ -15309,7 +15328,7 @@ if (typeof dashRender === 'function') dashRender();
           '<td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><div style="font-weight:600;font-size:11px">' + (d.contraparteNome || '—') + '</div></td>' +
           '<td style="white-space:nowrap"><div>' + (Number(d.pesoKg) / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' t</div><div style="font-size:9px;color:var(--n500)">' + (Number(d.quantidadeSc) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 }) + ' sc</div></td>' +
           '<td style="font-weight:700">' + (Number(d.valorBruto) > 0 ? 'R$ ' + (Number(d.valorBruto) / 1000000).toFixed(1) + 'M' : '—') + '</td>' +
-          '<td><span class="chip" style="background:' + chip[0] + ';color:' + chip[1] + '">' + (LBL[d.status] || d.status) + '</span></td>' +
+          '<td><span class="chip" style="background:' + chip[0] + ';color:' + chip[1] + '">' + (LBL[d.status] || d.status) + '</span>' + edicaoHtml(d) + '</td>' +
           '<td><div style="display:flex;gap:4px;flex-wrap:wrap">' + acoes + '</div></td>' +
           '</tr>';
       }).join('');
@@ -16083,7 +16102,8 @@ if (typeof dashRender === 'function') dashRender();
     var modalidadeId = val('b-modalidade');
     if (!isUUID(modalidadeId)) erros.push('Selecione a Modalidade');
 
-    var comercialResponsavelId = usuarioLogadoId();
+    // Na EDIÇÃO mantém o comercial responsável original (quem edita não vira o responsável).
+    var comercialResponsavelId = (window._boletaEditId && window._boletaComercialId) ? window._boletaComercialId : usuarioLogadoId();
     if (!comercialResponsavelId) erros.push('Sessão sem usuário — refaça o login');
 
     var qtd = num('b-qtd');
@@ -16175,7 +16195,14 @@ if (typeof dashRender === 'function') dashRender();
       var r = await window.apiFetch('/comercial/boletas/' + editId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p.body) });
       j = await r.json().catch(function () { return {}; });
       if (!r.ok) { toast((Array.isArray(j.message) ? j.message.join(' · ') : j.message) || 'Erro ao atualizar boleta', 'ti-alert-triangle'); return; }
-      toast('Boleta ' + j.numero + ' atualizada!', 'ti-check');
+      var foraRascunho = window._boletaStatusBackend && window._boletaStatusBackend !== 'RASCUNHO';
+      if (foraRascunho && (j.ultimaEdicaoEm || null) === (window._boletaUltEdicao || null)) {
+        toast('Nenhuma alteração na boleta ' + j.numero + ' — nada foi registrado.', 'ti-info-circle');
+      } else if (foraRascunho) {
+        toast('Boleta ' + j.numero + ' editada' + (j.ultimaEdicaoCampos ? ': ' + j.ultimaEdicaoCampos : '') + '.', 'ti-check');
+      } else {
+        toast('Boleta ' + j.numero + ' atualizada!', 'ti-check');
+      }
     } else {
       j = await postBoleta();
       if (!j) return;
@@ -16238,6 +16265,15 @@ if (typeof dashRender === 'function') dashRender();
       var dp = document.getElementById('b-dt-pagamento'); if (dp) dp.value = b.dataPagamento ? String(b.dataPagamento).slice(0, 10) : '';
       _rebuildClassificadoras(b.classificadoras);
       if (typeof calcResultado === 'function') { try { calcResultado(); } catch (e) {} }
+      // Cabeçalho: status + última edição (data, usuário e campos alterados)
+      window._boletaUltEdicao = b.ultimaEdicaoEm || null;
+      window._boletaStatusBackend = b.status;
+      window._boletaComercialId = b.comercialResponsavelId || null;
+      var nd = document.getElementById('b-num-display');
+      if (nd) {
+        var ed = typeof window.boletaEdicaoTexto === 'function' ? window.boletaEdicaoTexto(b) : '';
+        nd.textContent = 'Status: ' + _stLabel(b.status) + (ed ? ' · ' + ed : '');
+      }
     } catch (e) { console.error('abrirBoletaBackend', e); toast('Erro ao abrir boleta', 'ti-alert-triangle'); }
   };
 
@@ -17138,14 +17174,14 @@ if (typeof dashRender === 'function') dashRender();
 
   window.carregarCadastros = async function () {
     try {
-      var r = await window.apiFetch('/cadastros/pessoas?limit=200&ordenarPor=nome&ordenarDirecao=asc');
+      var r = await window.apiFetch('/cadastros/pessoas?limit=100&ordenarPor=nome&ordenarDirecao=asc');
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var arr = (await r.json()).data || [];
       _porId = {};
       cadastros.length = 0;
       arr.forEach(function (p) {
         _porId[p.id] = p;
-        cadastros.push({ _id: p.id, cod: p.codigo, nome: p.nome, tipo: ENUM_TO_TIPO[p.tipo] || p.tipo, doc: p.documento, uf: p.uf || '', mun: p.municipio || '—', tel: p.telefone || '—', status: p.ativo ? 'Ativo' : 'Inativo', credito: p.classificacaoCredito || '' });
+        cadastros.push({ _id: p.id, cod: p.codigo, nome: p.nome, tipo: ENUM_TO_TIPO[p.tipo] || p.tipo, doc: p.documento, ie: p.inscricaoEstadual || '', uf: p.uf || '', mun: p.municipio || '—', tel: p.telefone || '—', status: p.ativo ? 'Ativo' : 'Inativo', credito: p.classificacaoCredito || '' });
       });
       if (typeof filtrarCadastros === 'function') filtrarCadastros(); else window.renderCadastros(cadastros);
     } catch (e) {

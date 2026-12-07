@@ -74,6 +74,14 @@ async function seedProdutos() {
     await prisma.produto.upsert({ where: { nome: p.nome }, create: p, update: p });
   }
 
+  // Produtos RETIRADOS da boleta (não aparecem mais em "③ Produto e Modalidade").
+  // Ficam inativos (não excluídos) para boletas antigas continuarem exibindo o nome.
+  const produtosRetirados = ['SOJA EM GRÃOS - MERCADO FUTURO'];
+  await prisma.produto.updateMany({
+    where: { nome: { in: produtosRetirados }, ativo: true },
+    data: { ativo: false, updatedBy: 'sistema' },
+  });
+
   // Vínculo "Mercado Futuro" → "FIXO" — usado ao encerrar a formação de preço.
   const pares: Array<[string, string]> = [
     ['SOJA EM GRÃOS - MERCADO FUTURO', 'SOJA EM GRÃO - FIXO'],

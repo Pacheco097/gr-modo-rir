@@ -175,9 +175,17 @@ export class BoletasService {
 
   async atualizar(id: string, dto: UpdateBoletaDto, usuario: string): Promise<BoletaResponseDto> {
     const atual = await this.buscarOuFalhar(id);
-    if (atual.status !== StatusBoleta.RASCUNHO) {
-      throw new BadRequestException('Boleta só pode ser editada enquanto está em Rascunho');
+    const editaveis: StatusBoleta[] = [
+      StatusBoleta.RASCUNHO,
+      StatusBoleta.PENDENTE,
+      StatusBoleta.APROVADA,
+      StatusBoleta.CONTRATO_VINCULADO,
+    ];
+    if (!editaveis.includes(atual.status)) {
+      throw new BadRequestException('Boletas reprovadas ou canceladas não podem ser editadas');
     }
+    // Fora do Rascunho, toda alteração é registrada como EDIÇÃO (data, usuário e campos).
+    const registrarEdicao = atual.status !== StatusBoleta.RASCUNHO;
 
     const produto = await this.buscarProdutoOuFalhar(dto.produtoId);
     const quantidadeSc = resolverQuantidadeSc(dto, dto.fatorKgPorSaca);
@@ -186,6 +194,11 @@ export class BoletasService {
 
     const armazenagem = this.normalizarArmazenagem(dto);
     const preco = dto.preco ?? undefined;
+    // Classificadoras não enviadas = mantém as atuais (a tela não as envia na edição).
+    const enviouClassificadoras = dto.classificadoras !== undefined;
+    const classificadorasEfetivas = enviouClassificadoras
+      ? dto.classificadoras ?? []
+      : (atual.classificadoras ?? []).map((c) => ({ nome: c.nome, valorRsPorSc: Number(c.valorRsPorSc) }));
 
     const resultado = this.calculo.calcularResultado({
       tipo: dto.tipo,
@@ -197,17 +210,12 @@ export class BoletasService {
       corretagemPct: dto.corretagemPct ?? 0,
       comissaoInternaPct: dto.comissaoInternaPct ?? 0,
       custoArmazenagemSimplificadaRsSc: dto.custoArmazenagemSimplificadaRsSc ?? 0,
-      classificadoras: dto.classificadoras ?? [],
+      classificadoras: classificadorasEfetivas,
       produtoNome: produto.nome,
       contraparteNome: dto.contraparteNome,
     });
 
-    const entity = await this.prisma.$transaction(async (tx) => {
-      await tx.boletaClassificadora.deleteMany({ where: { boletaId: id } });
-
-      const boleta = await tx.boleta.update({
-        where: { id },
-        data: {
+    const dados = {
           tipo: dto.tipo,
           empresaGrupoId: dto.empresaGrupoId,
           safraId: dto.safraId,
@@ -245,11 +253,41 @@ export class BoletasService {
           localArmazem: dto.localArmazem,
           comercialResponsavelId: dto.comercialResponsavelId,
           observacoes: dto.observacoes,
+    };
+
+    // Só conta como edição o que realmente mudou.
+    const mudancas = this.compararEdicao(atual, dados, classificadorasEfetivas);
+    if (registrarEdicao && mudancas.length === 0) {
+      return this.toResponseDto(atual); // nada alterado → não registra edição
+    }
+
+    const entity = await this.prisma.$transaction(async (tx) => {
+      if (enviouClassificadoras) await tx.boletaClassificadora.deleteMany({ where: { boletaId: id } });
+
+      const boleta = await tx.boleta.update({
+        where: { id },
+        data: {
+          ...dados,
           ...this.resultadoParaColunas(resultado),
           updatedBy: usuario,
-          classificadoras: {
-            create: (dto.classificadoras ?? []).map((c) => ({ nome: c.nome, valorRsPorSc: c.valorRsPorSc })),
-          },
+          ...(registrarEdicao
+            ? {
+                ultimaEdicaoEm: new Date(),
+                ultimaEdicaoPor: usuario,
+                ultimaEdicaoCampos: mudancas.map((m) => m.campo).join(', '),
+                historico: {
+                  create: {
+                    statusAnterior: atual.status,
+                    statusNovo: atual.status,
+                    usuario,
+                    motivo: ('Edição: ' + mudancas.map((m) => `${m.campo} (${m.de} → ${m.para})`).join('; ')).slice(0, 2000),
+                  },
+                },
+              }
+            : {}),
+          ...(enviouClassificadoras
+            ? { classificadoras: { create: classificadorasEfetivas.map((c) => ({ nome: c.nome, valorRsPorSc: c.valorRsPorSc })) } }
+            : {}),
         },
         include: INCLUDE_COMPLETO,
       });
@@ -258,6 +296,58 @@ export class BoletasService {
     });
 
     return this.toResponseDto(entity);
+  }
+
+  /**
+   * Compara a boleta atual com os novos valores e devolve só os campos que mudaram.
+   * Campos não enviados (undefined) não contam — o Prisma não os altera.
+   */
+  private compararEdicao(
+    atual: Awaited<ReturnType<BoletasService['buscarOuFalhar']>>,
+    dados: Record<string, unknown>,
+    classificadorasNovas: Array<{ nome: string; valorRsPorSc: number }>,
+  ): Array<{ campo: string; de: string; para: string }> {
+    const ROTULOS: Record<string, string> = {
+      tipo: 'Tipo', empresaGrupoId: 'Empresa do grupo', safraId: 'Safra', dataNegociacao: 'Data da negociação',
+      contraparteId: 'Contraparte', contraparteNome: 'Nome da contraparte', contraparteDocumento: 'CNPJ/CPF',
+      contraparteIe: 'Inscrição estadual', contraparteMunicipio: 'Município', contraparteUf: 'UF',
+      produtoId: 'Produto', modalidadeId: 'Modalidade', fatorKgPorSaca: 'Fator kg/saca', quantidadeSc: 'Quantidade',
+      preco: 'Preço', moeda: 'Moeda', condicaoPagamento: 'Condição de pagamento', dataPagamento: 'Data de pagamento',
+      icmsPct: 'ICMS %', quebraTecnicaTradingPct: 'Quebra técnica %', custoFinanceiroPct: 'Custo financeiro %',
+      temArmazenagem: 'Armazenagem', armPadronizacaoRate: 'Padronização', armArmazenagemRate: 'Taxa de armazenagem',
+      armQuebraTecnicaPct: 'Quebra da armazenagem %', freteTipo: 'Tipo de frete', freteRsPorTon: 'Frete',
+      dataInicioEntrega: 'Início da entrega', dataFimEntrega: 'Fim da entrega', localEntrega: 'Local de entrega',
+      corretoraId: 'Corretora', corretagemPct: 'Corretagem %', comissaoInternaPct: 'Comissão interna %',
+      custoArmazenagemSimplificadaRsSc: 'Armazenagem simplificada', classificacaoPadraoRsSc: 'Classificação padrão',
+      temClassificacao: 'Tem classificação', localArmazem: 'Local do armazém',
+      comercialResponsavelId: 'Comercial responsável', observacoes: 'Observações',
+    };
+    const norm = (v: unknown): string => {
+      if (v === undefined || v === null) return '';
+      if (v instanceof Date) return v.toISOString().slice(0, 10);
+      if (typeof v === 'object' && v !== null && 'toNumber' in v) return String((v as Prisma.Decimal).toNumber());
+      if (typeof v === 'number') return String(Number(v.toFixed(6)));
+      if (typeof v === 'boolean') return v ? 'sim' : 'não';
+      return String(v).trim();
+    };
+    const mudancas: Array<{ campo: string; de: string; para: string }> = [];
+    const anterior = atual as unknown as Record<string, unknown>;
+    for (const chave of Object.keys(ROTULOS)) {
+      if (!(chave in dados) || dados[chave] === undefined) continue;
+      const de = norm(anterior[chave]);
+      const para = norm(dados[chave]);
+      if (de === para) continue;
+      // Números: ignora diferenças de arredondamento (ex.: toneladas ↔ sacas).
+      const ehNum = (v: unknown) => typeof v === 'number' || (typeof v === 'object' && v !== null && 'toNumber' in v);
+      if (ehNum(anterior[chave]) && ehNum(dados[chave]) && Math.abs(Number(de) - Number(para)) < 1e-4) continue;
+      mudancas.push({ campo: ROTULOS[chave], de: de || '—', para: para || '—' });
+    }
+    const fmtClass = (l: Array<{ nome: string; valorRsPorSc: unknown }>) =>
+      l.map((c) => `${(c.nome || '').trim()}:${norm(c.valorRsPorSc)}`).filter((x) => x !== ':').sort().join(' | ');
+    const classDe = fmtClass(atual.classificadoras ?? []);
+    const classPara = fmtClass(classificadorasNovas);
+    if (classDe !== classPara) mudancas.push({ campo: 'Classificadoras', de: classDe || '—', para: classPara || '—' });
+    return mudancas;
   }
 
   async enviarParaAprovacao(id: string, usuario: string): Promise<BoletaResponseDto> {

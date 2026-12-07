@@ -118,6 +118,9 @@ export class BoletaResponseDto {
   @ApiProperty() updatedAt: Date;
   @ApiProperty({ nullable: true }) createdBy: string | null;
   @ApiProperty({ nullable: true }) updatedBy: string | null;
+  @ApiProperty({ nullable: true, description: 'Última edição após sair do Rascunho' }) ultimaEdicaoEm: Date | null;
+  @ApiProperty({ nullable: true }) ultimaEdicaoPor: string | null;
+  @ApiProperty({ nullable: true, description: 'Campos alterados na última edição' }) ultimaEdicaoCampos: string | null;
 
   @ApiProperty({ type: BoletaClassificadoraResponseDto, isArray: true })
   classificadoras: BoletaClassificadoraResponseDto[];
@@ -201,6 +204,9 @@ export class BoletaResponseDto {
       updatedAt: entity.updatedAt,
       createdBy: entity.createdBy,
       updatedBy: entity.updatedBy,
+      ultimaEdicaoEm: entity.ultimaEdicaoEm ?? null,
+      ultimaEdicaoPor: entity.ultimaEdicaoPor ?? null,
+      ultimaEdicaoCampos: entity.ultimaEdicaoCampos ?? null,
       classificadoras: (entity.classificadoras ?? []).map((c) => ({
         id: c.id,
         nome: c.nome,

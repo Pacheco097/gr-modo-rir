@@ -503,6 +503,13 @@ model Boleta {
   updatedBy String?
   deletedAt DateTime?
 
+  /// Última EDIÇÃO feita depois de a boleta sair do Rascunho (pendente/aprovada/vinculada).
+  /// Só é gravada quando algum campo realmente mudou.
+  ultimaEdicaoEm     DateTime?
+  ultimaEdicaoPor    String?
+  /// Rótulos dos campos alterados na última edição (ex.: "Preço, Frete").
+  ultimaEdicaoCampos String?
+
   classificadoras        BoletaClassificadora[]
   documentosConfirmacao  BoletaDocumento[]
   historico              BoletaHistorico[]
