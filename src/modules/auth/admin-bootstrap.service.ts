@@ -4,16 +4,17 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../database/prisma.service';
 
 /**
- * Garante que exista um administrador com acesso ao sistema.
+ * Garante que existam administradores com acesso ao sistema.
  *
  * Roda a cada subida da API, independentemente do comando de início
  * (entrypoint do Docker, `node dist/main` etc.). Só CRIA o usuário quando ele
  * não existe — nunca sobrescreve a senha de um usuário existente, então trocas
  * de senha feitas pela tela são preservadas.
  *
- * E-mail/senha podem ser definidos por variável de ambiente
- * (ADMIN_INICIAL_EMAIL / ADMIN_INICIAL_SENHA). Sem elas, usa o administrador
- * padrão abaixo (a senha fica aqui apenas como hash bcrypt).
+ * Garante dois administradores (quando diferentes):
+ *  1. o definido por variável de ambiente (ADMIN_INICIAL_EMAIL / ADMIN_INICIAL_SENHA), se houver;
+ *  2. o administrador padrão abaixo (senha guardada aqui apenas como hash bcrypt),
+ *     que serve de acesso de recuperação.
  */
 @Injectable()
 export class AdminBootstrapService implements OnApplicationBootstrap {
@@ -25,28 +26,34 @@ export class AdminBootstrapService implements OnApplicationBootstrap {
   constructor(private readonly prisma: PrismaService) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    const emailEnv = (process.env.ADMIN_INICIAL_EMAIL || '').trim().toLowerCase();
+    const senhaEnv = process.env.ADMIN_INICIAL_SENHA;
+    if (emailEnv && senhaEnv) {
+      await this.garantirAdmin(emailEnv, () => bcrypt.hash(senhaEnv, 10));
+    }
+    if (emailEnv !== AdminBootstrapService.EMAIL_PADRAO) {
+      await this.garantirAdmin(AdminBootstrapService.EMAIL_PADRAO, async () => AdminBootstrapService.HASH_PADRAO);
+    }
+  }
+
+  private async garantirAdmin(email: string, gerarHash: () => Promise<string>): Promise<void> {
     try {
-      const email = (process.env.ADMIN_INICIAL_EMAIL || AdminBootstrapService.EMAIL_PADRAO).trim().toLowerCase();
       const existente = await this.prisma.usuario.findUnique({ where: { email } });
       if (existente) return;
-
-      const senhaEnv = process.env.ADMIN_INICIAL_SENHA;
-      const senhaHash = senhaEnv ? await bcrypt.hash(senhaEnv, 10) : AdminBootstrapService.HASH_PADRAO;
-
       await this.prisma.usuario.create({
         data: {
           nome: 'ADMINISTRADOR',
           email,
           perfil: PerfilAcesso.ADMINISTRADOR,
-          senhaHash,
+          senhaHash: await gerarHash(),
           ativo: true,
           createdBy: 'sistema',
         },
       });
-      this.logger.log(`Administrador inicial criado: ${email}`);
+      this.logger.log(`Administrador criado: ${email}`);
     } catch (err) {
       // Nunca impede a API de subir por causa disso.
-      this.logger.error(`Falha ao garantir administrador inicial: ${(err as Error).message}`);
+      this.logger.error(`Falha ao garantir administrador ${email}: ${(err as Error).message}`);
     }
   }
 }
