@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="gr-versao" content="2026-12-08.3">
+<meta name="gr-versao" content="2026-12-08.4">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MODO · RIR — Sistema de Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -10762,7 +10762,9 @@ function cadCnpjAuto(el) {
   const tipo = document.getElementById('nc-tipo')?.value || '';
   if (d.length === 14 && tipo !== 'Produtor Rural' && d !== _cadCnpjUltimo) cadConsultarCnpj(false);
 }
-async function cadConsultarCnpj(sobrescrever) {
+let _cadIeRetry = null;
+async function cadConsultarCnpj(sobrescrever, tentativaIe) {
+  clearTimeout(_cadIeRetry);
   const docEl = document.getElementById('nc-doc');
   const info = document.getElementById('nc-cnpj-info');
   const btn = document.getElementById('nc-cnpj-btn');
@@ -10794,10 +10796,29 @@ async function cadConsultarCnpj(sobrescrever) {
     porCampo('nc-email', j.email, 'e-mail');
     const sit = (j.situacao || '').toUpperCase();
     const alerta = sit && sit !== 'ATIVA' ? ' ⚠ Situação na Receita: ' + sit + '.' : '';
-    const faltam = [!j.inscricaoEstadual && 'inscrição estadual', !j.telefone && 'telefone', !j.email && 'e-mail'].filter(Boolean);
+    const faltam = [!j.telefone && 'telefone', !j.email && 'e-mail'].filter(Boolean);
+    let txtIe = '';
+    const n = tentativaIe || 0;
+    if (j.ieStatus === 'SEM_IE') {
+      txtIe = ' Inscrição estadual: nenhuma IE ativa registrada no Sintegra para este CNPJ (pode ser isenta) — confira com a empresa.';
+    } else if (j.ieStatus === 'INDISPONIVEL' && !j.inscricaoEstadual) {
+      if (n < 4) {
+        const seg = Math.min(Math.max(j.ieTentarEmSeg || 20, 5), 65);
+        txtIe = ' Inscrição estadual: o serviço do Sintegra está ocupado — buscando de novo automaticamente em ' + seg + 's…';
+        _cadIeRetry = setTimeout(() => {
+          const modal = document.getElementById('modal-novo-cadastro');
+          const atual = (document.getElementById('nc-doc')?.value || '').replace(/\D/g, '');
+          const ieEl = document.getElementById('nc-ie');
+          if (modal && modal.classList.contains('open') && atual === d && ieEl && !ieEl.value.trim()) cadConsultarCnpj(false, n + 1);
+        }, seg * 1000);
+      } else {
+        txtIe = ' Inscrição estadual: o serviço do Sintegra não respondeu — clique em Buscar de novo em 1 minuto ou preencha manualmente.';
+      }
+    }
     msg((preenchidos.length ? 'Preenchido automaticamente: ' + preenchidos.join(', ') + '.' : 'Dados conferidos (campos já preenchidos foram mantidos).')
-      + (faltam.length ? ' Não informado na base pública: ' + faltam.join(', ') + ' — preencha manualmente.' : '') + alerta,
-      alerta ? 'var(--red)' : 'var(--green)');
+      + txtIe
+      + (faltam.length ? ' Sem ' + faltam.join(' e ') + ' na Receita — preencha manualmente.' : '') + alerta,
+      alerta ? 'var(--red)' : (j.ieStatus === 'INDISPONIVEL' && !j.inscricaoEstadual ? 'var(--n500)' : 'var(--green)'));
   } catch (e) {
     msg('Erro de conexão ao consultar o CNPJ.', 'var(--red)');
   } finally {

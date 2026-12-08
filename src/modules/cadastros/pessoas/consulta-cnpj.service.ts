@@ -12,10 +12,18 @@ export interface DadosCnpj {
   email: string | null;
   /** Inscrição Estadual ativa no estado da empresa (quando a fonte informa). */
   inscricaoEstadual: string | null;
+  /**
+   * Situação da consulta da IE (só o CNPJ.ws/Sintegra informa):
+   *  - ENCONTRADA: IE preenchida;
+   *  - SEM_IE: a fonte respondeu e a empresa não tem IE registrada (ex.: isenta, serviços);
+   *  - INDISPONIVEL: a fonte não respondeu agora (limite de 3 consultas/min) — tentar de novo em ieTentarEmSeg.
+   */
+  ieStatus: 'ENCONTRADA' | 'SEM_IE' | 'INDISPONIVEL';
+  ieTentarEmSeg: number | null;
   fontes: string[];
 }
 
-type Parcial = Partial<Omit<DadosCnpj, 'cnpj' | 'fontes'>> & { fonte: string };
+type Parcial = Partial<Omit<DadosCnpj, 'cnpj' | 'fontes' | 'ieStatus' | 'ieTentarEmSeg'>> & { fonte: string };
 
 /**
  * Consulta CNPJ em três serviços públicos gratuitos AO MESMO TEMPO e junta o
@@ -29,6 +37,10 @@ type Parcial = Partial<Omit<DadosCnpj, 'cnpj' | 'fontes'>> & { fonte: string };
 export class ConsultaCnpjService {
   private readonly logger = new Logger(ConsultaCnpjService.name);
   private readonly cache = new Map<string, { em: number; dados: DadosCnpj }>();
+  /** Resposta do CNPJ.ws guardada à parte (é a fonte escassa: 3 consultas/min). */
+  private readonly cacheWs = new Map<string, { em: number; dados: Parcial | null }>();
+  /** Enquanto o CNPJ.ws estiver limitando (HTTP 429), não gasta chamada nele. */
+  private wsBloqueadoAte = 0;
   private static readonly CACHE_MS = 24 * 60 * 60 * 1000;
   private static readonly TIMEOUT_MS = 6000;
 
@@ -39,7 +51,8 @@ export class ConsultaCnpjService {
     const emCache = this.cache.get(cnpj);
     if (emCache && Date.now() - emCache.em < ConsultaCnpjService.CACHE_MS) return emCache.dados;
 
-    const resultados = await Promise.allSettled([this.cnpjWs(cnpj), this.brasilApi(cnpj), this.cnpja(cnpj)]);
+    const resultados = await Promise.allSettled([this.cnpjWsComCache(cnpj), this.brasilApi(cnpj), this.cnpja(cnpj)]);
+    const wsRespondeu = resultados[0].status === 'fulfilled';
     const ok: Parcial[] = [];
     let naoEncontrado = 0;
     for (const r of resultados) {
@@ -67,30 +80,51 @@ export class ConsultaCnpjService {
       telefone: (primeiro('telefone') as string) ?? null,
       email: (primeiro('email') as string) ?? null,
       inscricaoEstadual: (primeiro('inscricaoEstadual') as string) ?? null,
+      ieStatus: 'INDISPONIVEL',
+      ieTentarEmSeg: null,
       fontes: ok.map((p) => p.fonte),
     };
-    // Só guarda em cache resultado completo (com IE) — senão tenta de novo na próxima.
-    if (dados.inscricaoEstadual) this.cache.set(cnpj, { em: Date.now(), dados });
+    if (dados.inscricaoEstadual) dados.ieStatus = 'ENCONTRADA';
+    else if (wsRespondeu) dados.ieStatus = 'SEM_IE';
+    else dados.ieTentarEmSeg = Math.max(5, Math.ceil((this.wsBloqueadoAte - Date.now()) / 1000) + 1);
+    // Só guarda em cache resultado definitivo (o CNPJ.ws respondeu) — senão tenta de novo na próxima.
+    if (dados.ieStatus !== 'INDISPONIVEL') this.cache.set(cnpj, { em: Date.now(), dados });
     if (this.cache.size > 2000) this.cache.clear();
     return dados;
   }
 
-  private async getJson(url: string): Promise<{ status: number; body: any }> {
+  private async getJson(url: string): Promise<{ status: number; body: any; retryAfter: number | null }> {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), ConsultaCnpjService.TIMEOUT_MS);
     try {
       const r = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json', 'User-Agent': 'gr-modo-rir' } });
       const body = r.status === 200 ? await r.json() : null;
-      return { status: r.status, body };
+      const ra = Number(r.headers.get('retry-after'));
+      return { status: r.status, body, retryAfter: Number.isFinite(ra) && ra > 0 ? ra : null };
     } finally {
       clearTimeout(t);
     }
   }
 
+  /** CNPJ.ws com cache próprio e respeitando o limite (Retry-After). */
+  private async cnpjWsComCache(cnpj: string): Promise<Parcial | null> {
+    const c = this.cacheWs.get(cnpj);
+    if (c && Date.now() - c.em < ConsultaCnpjService.CACHE_MS) return c.dados;
+    if (Date.now() < this.wsBloqueadoAte) throw new Error('CNPJ.ws em limite de consultas');
+    const dados = await this.cnpjWs(cnpj);
+    if (this.cacheWs.size > 2000) this.cacheWs.clear();
+    this.cacheWs.set(cnpj, { em: Date.now(), dados });
+    return dados;
+  }
+
   /** CNPJ.ws — única gratuita que traz a Inscrição Estadual. null = CNPJ não existe. */
   private async cnpjWs(cnpj: string): Promise<Parcial | null> {
-    const { status, body: b } = await this.getJson(`https://publica.cnpj.ws/cnpj/${cnpj}`);
+    const { status, body: b, retryAfter } = await this.getJson(`https://publica.cnpj.ws/cnpj/${cnpj}`);
     if (status === 404) return null;
+    if (status === 429) {
+      this.wsBloqueadoAte = Date.now() + (retryAfter && retryAfter > 0 ? retryAfter : 60) * 1000;
+      throw new Error(`CNPJ.ws limite de consultas (aguardar ${retryAfter ?? 60}s)`);
+    }
     if (status !== 200 || !b?.estabelecimento) throw new Error(`CNPJ.ws HTTP ${status}`);
     const e = b.estabelecimento;
     const uf: string | null = e.estado?.sigla ?? null;
