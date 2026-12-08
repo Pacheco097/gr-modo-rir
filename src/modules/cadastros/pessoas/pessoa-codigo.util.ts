@@ -7,6 +7,8 @@ import { PessoaTipo } from '@prisma/client';
  */
 export const PREFIXO_POR_TIPO: Record<PessoaTipo, string> = {
   CLIENTE: 'CLI',
+  FORNECEDOR: 'FOR',
+  CORRETORA: 'CORR',
   PRODUTOR_RURAL: 'PROD',
   TRANSPORTADORA: 'TRANSP',
   ARMAZEM: 'ARM',

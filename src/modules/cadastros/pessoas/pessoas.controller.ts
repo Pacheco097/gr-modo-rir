@@ -20,6 +20,7 @@ import { Response } from 'express';
 import { ApiConsumes, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { PessoasService } from './pessoas.service';
+import { ConsultaCnpjService } from './consulta-cnpj.service';
 import { PessoaResponseDto } from './dto/pessoa-response.dto';
 import { QueryPessoaDto } from './dto/query-pessoa.dto';
 import { CreatePessoaDto } from './dto/create-pessoa.dto';
@@ -29,12 +30,21 @@ import { ImportResultadoDto } from './dto/import-resultado.dto';
 @ApiTags('cadastros')
 @Controller('cadastros/pessoas')
 export class PessoasController {
-  constructor(private readonly service: PessoasService) {}
+  constructor(
+    private readonly service: PessoasService,
+    private readonly consultaCnpjService: ConsultaCnpjService,
+  ) {}
 
   @Get()
   @ApiOkResponse({ type: PessoaResponseDto, isArray: true })
   findAll(@Query() query: QueryPessoaDto) {
     return this.service.findAll(query);
+  }
+
+  /** Consulta o CNPJ na base pública da Receita (BrasilAPI / CNPJá) para pré-preencher o cadastro. */
+  @Get('consulta-cnpj/:cnpj')
+  consultaCnpj(@Param('cnpj') cnpj: string) {
+    return this.consultaCnpjService.consultar(cnpj);
   }
 
   @Get('sugestoes')

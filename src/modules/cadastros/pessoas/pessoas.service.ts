@@ -13,6 +13,9 @@ import { montarCodigoPessoa, PREFIXO_POR_TIPO, somenteDigitos } from './pessoa-c
 /** Mapeia rótulos livres (import) para o enum PessoaTipo. */
 const TIPO_ALIASES: Record<string, PessoaTipo> = {
   cliente: PessoaTipo.CLIENTE,
+  fornecedor: PessoaTipo.FORNECEDOR,
+  corretora: PessoaTipo.CORRETORA,
+  corretor: PessoaTipo.CORRETORA,
   'produtor rural': PessoaTipo.PRODUTOR_RURAL,
   produtor: PessoaTipo.PRODUTOR_RURAL,
   transportadora: PessoaTipo.TRANSPORTADORA,

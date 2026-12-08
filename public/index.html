@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="gr-versao" content="2026-12-07.2">
+<meta name="gr-versao" content="2026-12-08.1">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MODO · RIR — Sistema de Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -3156,7 +3156,13 @@ body, body *:not(i):not([class*="ti-"]):not(.ti){font-family:'Inter',sans-serif 
         </div>
       </div>
       <div class="f2">
-        <div class="field"><label>CPF / CNPJ *</label><input type="text" id="nc-doc" placeholder="000.000.000-00 ou 00.000.000/0001-00" oninput="formatarDoc(this)"></div>
+        <div class="field"><label>CPF / CNPJ *</label>
+          <div style="display:flex;gap:6px">
+            <input type="text" id="nc-doc" placeholder="000.000.000-00 ou 00.000.000/0001-00" oninput="formatarDoc(this);cadCnpjAuto(this)" style="flex:1;min-width:0">
+            <button type="button" class="btn sm" id="nc-cnpj-btn" onclick="cadConsultarCnpj(true)" title="Buscar dados do CNPJ na Receita Federal" style="white-space:nowrap"><i class="ti ti-search"></i>Buscar</button>
+          </div>
+          <div id="nc-cnpj-info" style="font-size:10px;color:var(--n500);margin-top:3px">Com CNPJ, os dados da empresa são buscados na Receita Federal.</div>
+        </div>
         <div class="field"><label>IE / RG</label><input type="text" id="nc-ie" placeholder="Inscrição Estadual"></div>
       </div>
       <div class="f2">
@@ -10747,6 +10753,55 @@ function formatarDoc(el) {
   el.value = v;
 }
 
+// ── Consulta de CNPJ (Receita Federal, via backend /cadastros/pessoas/consulta-cnpj) ──
+// Ao completar 14 dígitos (e o tipo não for Produtor Rural) consulta sozinho e preenche
+// os campos VAZIOS; o botão "Buscar" consulta de novo e sobrescreve.
+let _cadCnpjUltimo = '';
+function cadCnpjAuto(el) {
+  const d = (el.value || '').replace(/\D/g, '');
+  const tipo = document.getElementById('nc-tipo')?.value || '';
+  if (d.length === 14 && tipo !== 'Produtor Rural' && d !== _cadCnpjUltimo) cadConsultarCnpj(false);
+}
+async function cadConsultarCnpj(sobrescrever) {
+  const docEl = document.getElementById('nc-doc');
+  const info = document.getElementById('nc-cnpj-info');
+  const btn = document.getElementById('nc-cnpj-btn');
+  const d = (docEl?.value || '').replace(/\D/g, '');
+  const msg = (txt, cor) => { if (info) { info.textContent = txt; info.style.color = cor || 'var(--n500)'; } };
+  if (d.length !== 14) { msg('Informe um CNPJ com 14 dígitos para buscar.', 'var(--red)'); return; }
+  if (typeof window.apiFetch !== 'function') { msg('Faça login para consultar o CNPJ.', 'var(--red)'); return; }
+  _cadCnpjUltimo = d;
+  if (btn) btn.disabled = true;
+  msg('Consultando a Receita Federal…');
+  try {
+    const r = await window.apiFetch('/cadastros/pessoas/consulta-cnpj/' + d);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg((Array.isArray(j.message) ? j.message.join(' ') : j.message) || 'Não foi possível consultar o CNPJ.', 'var(--red)'); return; }
+    if ((document.getElementById('nc-doc')?.value || '').replace(/\D/g, '') !== d) return; // CNPJ mudou durante a consulta
+    const preenchidos = [];
+    const porCampo = (id, valor, rotulo) => {
+      const el = document.getElementById(id);
+      if (!el || !valor) return;
+      if (!sobrescrever && String(el.value || '').trim()) return;
+      if (el.tagName === 'SELECT' && !Array.from(el.options).some(o => (o.value || o.textContent) === valor)) return;
+      el.value = valor; preenchidos.push(rotulo);
+    };
+    porCampo('nc-nome', j.razaoSocial, 'razão social');
+    porCampo('nc-uf', j.uf, 'UF');
+    porCampo('nc-mun', j.municipio, 'município');
+    porCampo('nc-tel', j.telefone, 'telefone');
+    porCampo('nc-email', j.email, 'e-mail');
+    const sit = (j.situacao || '').toUpperCase();
+    const alerta = sit && sit !== 'ATIVA' ? ' ⚠ Situação na Receita: ' + sit + '.' : '';
+    msg((preenchidos.length ? 'Preenchido pela Receita: ' + preenchidos.join(', ') + '.' : 'Dados da Receita conferidos (campos já preenchidos foram mantidos).')
+      + ' A Inscrição Estadual não vem da Receita — informe manualmente.' + alerta, alerta ? 'var(--red)' : 'var(--green)');
+  } catch (e) {
+    msg('Erro de conexão ao consultar o CNPJ.', 'var(--red)');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function salvarCadastro() {
   const nome = document.getElementById('nc-nome').value.trim();
   const doc  = document.getElementById('nc-doc').value.trim();
@@ -14233,6 +14288,8 @@ if (typeof dashRender === 'function') dashRender();
   // Rótulo do frontend  →  enum do backend
   var TIPO_TO_ENUM = {
     'Cliente': 'CLIENTE',
+    'Fornecedor': 'FORNECEDOR',
+    'Corretora': 'CORRETORA',
     'Produtor Rural': 'PRODUTOR_RURAL',
     'Transportadora': 'TRANSPORTADORA',
     'Armazém': 'ARMAZEM',
@@ -14243,6 +14300,8 @@ if (typeof dashRender === 'function') dashRender();
   // enum do backend  →  rótulo do frontend
   var ENUM_TO_TIPO = {
     CLIENTE: 'Cliente',
+    FORNECEDOR: 'Fornecedor',
+    CORRETORA: 'Corretora',
     PRODUTOR_RURAL: 'Produtor Rural',
     TRANSPORTADORA: 'Transportadora',
     ARMAZEM: 'Armazém',
@@ -17166,8 +17225,8 @@ if (typeof dashRender === 'function') dashRender();
 (function () {
   'use strict';
   var API = '/api/v1';
-  var TIPO_TO_ENUM = { 'Cliente': 'CLIENTE', 'Produtor Rural': 'PRODUTOR_RURAL', 'Transportadora': 'TRANSPORTADORA', 'Armazém': 'ARMAZEM', 'Armazem': 'ARMAZEM', 'Classificadora': 'CLASSIFICADORA', 'Banco': 'BANCO' };
-  var ENUM_TO_TIPO = { CLIENTE: 'Cliente', PRODUTOR_RURAL: 'Produtor Rural', TRANSPORTADORA: 'Transportadora', ARMAZEM: 'Armazém', CLASSIFICADORA: 'Classificadora', BANCO: 'Banco' };
+  var TIPO_TO_ENUM = { 'Cliente': 'CLIENTE', 'Fornecedor': 'FORNECEDOR', 'Corretora': 'CORRETORA', 'Produtor Rural': 'PRODUTOR_RURAL', 'Transportadora': 'TRANSPORTADORA', 'Armazém': 'ARMAZEM', 'Armazem': 'ARMAZEM', 'Classificadora': 'CLASSIFICADORA', 'Banco': 'BANCO' };
+  var ENUM_TO_TIPO = { CLIENTE: 'Cliente', FORNECEDOR: 'Fornecedor', CORRETORA: 'Corretora', PRODUTOR_RURAL: 'Produtor Rural', TRANSPORTADORA: 'Transportadora', ARMAZEM: 'Armazém', CLASSIFICADORA: 'Classificadora', BANCO: 'Banco' };
   var CRED_CHIP = { A: 'background:#D4EEDC;color:#1A4A2A', B: 'background:#DBEAFE;color:#1E3A8A', C: 'background:#FEF3CD;color:#7A4800', D: 'background:#FDE8E8;color:#7A0000' };
   var _porId = {}; // backend records por id (para edição)
   function val(id) { var e = document.getElementById(id); return e && e.value ? e.value.trim() : ''; }
@@ -17233,6 +17292,8 @@ if (typeof dashRender === 'function') dashRender();
 
   window.novoCadastro = function () {
     window.cadEditandoId = null;
+    try { _cadCnpjUltimo = ''; } catch (e) {}
+    var ci = document.getElementById('nc-cnpj-info'); if (ci) { ci.textContent = 'Com CNPJ, os dados da empresa são buscados na Receita Federal.'; ci.style.color = 'var(--n500)'; }
     ['nc-nome', 'nc-doc', 'nc-ie', 'nc-mun', 'nc-tel', 'nc-email', 'nc-banco', 'nc-conta', 'nc-pix'].forEach(function (id) { var e = document.getElementById(id); if (e) e.value = ''; });
     var t = document.getElementById('nc-tipo'); if (t) t.value = 'Cliente';
     var st = document.getElementById('nc-status'); if (st) st.value = 'Ativo';
