@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="gr-versao" content="2026-12-08.2">
+<meta name="gr-versao" content="2026-12-08.3">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MODO · RIR — Sistema de Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21593,6 +21593,180 @@ if (typeof dashRender === 'function') dashRender();
     window.pgSetCampo = function (chave, campo) { var out = _setCampo.apply(this, arguments); if (campo === '_numProcesso' || campo === '_dataPagamento' || campo === '_aprovado') setTimeout(function () { try { window.pgProcRender(); } catch (e) {} }, 60); return out; };
   }
   console.log('%c[MODO·RIR] Pagamento de Frete › Fluxo de processos (peso descarregado, líquido, PDF e e-mail) ativo.', 'color:#1A4A2A;font-weight:bold');
+})();
+</script>
+<!-- ════════════════════════════════════════════════════════════════════
+     RASCUNHOS DE BOLETA / CADASTRO
+     Fechar o modal sem querer não perde mais o que foi digitado: o conteúdo
+     fica guardado (sessionStorage — some ao fechar a aba/sair do site) e é
+     recuperado ao reabrir. É apagado quando o processo termina (salvar/enviar
+     com sucesso), no logout ou ao clicar em "Descartar".
+     ════════════════════════════════════════════════════════════════════ -->
+<script>
+(function () {
+  var LS = 'modorir_rascunhos';
+  var MODAIS = { 'nova-boleta': 'boleta', 'novo-cadastro': 'cad' };
+  var base = {};          // snapshot de referência por modal (após abrir/restaurar)
+  var finalizando = {};   // modal em processo de salvar → fechar não gera rascunho
+
+  function ler() { try { return JSON.parse(sessionStorage.getItem(LS) || '{}') || {}; } catch (e) { return {}; } }
+  function gravar(d) { try { sessionStorage.setItem(LS, JSON.stringify(d)); } catch (e) {} }
+  function getR(k) { return ler()[k] || null; }
+  function setR(k, v) { var d = ler(); d[k] = v; gravar(d); }
+  function delR(k) { var d = ler(); delete d[k]; gravar(d); }
+
+  function modalEl(id) { return document.getElementById('modal-' + id); }
+  function aberto(id) { var m = modalEl(id); return !!(m && m.classList.contains('open')); }
+
+  function chave(id) {
+    if (id === 'nova-boleta') return window._boletaEditId ? 'boleta:' + window._boletaEditId : 'boleta:nova' + (window.boletaMercadoFuturo ? ':mf' : '');
+    if (id === 'novo-cadastro') return window.cadEditandoId ? 'cad:' + window.cadEditandoId : 'cad:novo';
+    return null;
+  }
+
+  function snapshot(id) {
+    var m = modalEl(id); if (!m) return null;
+    var campos = {};
+    m.querySelectorAll('input[id], select[id], textarea[id]').forEach(function (el) {
+      if (el.type === 'file' || el.type === 'button' || el.type === 'submit') return;
+      campos[el.id] = (el.type === 'checkbox' || el.type === 'radio') ? !!el.checked : el.value;
+    });
+    var s = { campos: campos };
+    if (id === 'nova-boleta') {
+      s.classif = [];
+      m.querySelectorAll('#classificadoras-lista .classif-row').forEach(function (r) {
+        var n = r.querySelector('.classif-nome'), v = r.querySelector('.classif-valor');
+        s.classif.push({ nome: n ? n.value : '', valor: v ? v.value : '' });
+      });
+      try { s.docs = JSON.parse(JSON.stringify(docsConfirmacaoBoleta || [])); } catch (e) { s.docs = []; }
+    }
+    return s;
+  }
+  function igual(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+  function aplicarCampos(m, campos) {
+    Object.keys(campos).forEach(function (fid) {
+      var el = document.getElementById(fid);
+      if (!el || !m.contains(el)) return;
+      if (el.type === 'checkbox' || el.type === 'radio') el.checked = !!campos[fid];
+      else if (el.value !== campos[fid]) el.value = campos[fid];
+    });
+  }
+  function chamar(fns) {
+    fns.forEach(function (fn) { if (typeof window[fn] === 'function') { try { window[fn](); } catch (e) {} } });
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+
+  function restaurar(id, s) {
+    var m = modalEl(id); if (!m || !s) return;
+    aplicarCampos(m, s.campos || {});
+    if (id === 'nova-boleta') {
+      // handlers que montam/escondem seções dependentes; depois reaplica os valores
+      chamar(['onEmpresaChange', 'onTipoChange', 'onProdutoChange', 'onBArmazToggle', 'verificarCreditosFiscais']);
+      aplicarCampos(m, s.campos || {});
+      var box = document.getElementById('classificadoras-lista');
+      if (box && s.classif && s.classif.length) {
+        box.innerHTML = s.classif.map(function (c) {
+          return '<div class="classif-row" style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-bottom:5px;align-items:center">'
+            + '<input type="text" class="classif-nome" value="' + esc(c.nome) + '" placeholder="Nome da classificadora" style="padding:7px 10px;border:1.5px solid var(--n300);border-radius:7px;font-size:12px;outline:none">'
+            + '<input type="number" class="classif-valor" value="' + esc(c.valor) + '" placeholder="R$/sc" step="0.01" min="0" oninput="calcResultado()" style="padding:7px 10px;border:1.5px solid var(--n300);border-radius:7px;font-size:12px;outline:none">'
+            + '<button onclick="removerClassificadora(this)" style="background:none;border:none;cursor:pointer;color:var(--n300);font-size:16px;padding:0 4px;line-height:1" title="Remover">×</button></div>';
+        }).join('');
+      }
+      if (Array.isArray(s.docs)) { try { docsConfirmacaoBoleta = s.docs.slice(); if (typeof renderDocsConfirmacao === 'function') renderDocsConfirmacao(); } catch (e) {} }
+      chamar(['calcResultado', 'recalcFixacao']);
+    }
+    mostrarAviso(id);
+  }
+
+  function removerAviso(id) { var a = document.getElementById('rascunho-aviso-' + id); if (a) a.remove(); }
+  function mostrarAviso(id) {
+    removerAviso(id);
+    var m = modalEl(id); if (!m) return;
+    var body = m.querySelector('.modal-body') || m.querySelector('.modal');
+    if (!body) return;
+    var d = document.createElement('div');
+    d.id = 'rascunho-aviso-' + id;
+    d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;background:#FFF6DD;border:1px solid #E8C66A;color:#7A5B00;border-radius:8px;padding:7px 11px;margin-bottom:10px;font-size:11px';
+    d.innerHTML = '<span><i class="ti ti-history" style="font-size:12px"></i> Dados não salvos recuperados — continue de onde parou.</span>'
+      + '<button type="button" style="background:none;border:1px solid #C9A43A;color:#7A5B00;border-radius:6px;padding:3px 9px;font-size:10px;font-weight:700;cursor:pointer">Descartar</button>';
+    d.querySelector('button').onclick = function () { descartar(id); };
+    body.insertBefore(d, body.firstChild);
+  }
+
+  // Descarta o rascunho e reabre o formulário no estado original
+  function descartar(id) {
+    var k = chave(id); if (k) delR(k);
+    removerAviso(id);
+    if (id === 'nova-boleta') {
+      var editId = window._boletaEditId, mf = !!window.boletaMercadoFuturo;
+      if (editId && typeof window.abrirBoletaBackend === 'function') window.abrirBoletaBackend(editId);
+      else if (mf && typeof window.abrirBoletaMercadoFuturo === 'function') window.abrirBoletaMercadoFuturo();
+      else if (typeof window.abrirBoletaNegociacao === 'function') window.abrirBoletaNegociacao();
+    } else {
+      var cid = window.cadEditandoId;
+      if (cid && typeof window.editarCadastro === 'function') window.editarCadastro(cid);
+      else if (typeof window.novoCadastro === 'function') window.novoCadastro();
+    }
+    toast('Rascunho descartado', 'ti-trash');
+  }
+
+  // Ao abrir: espera o formulário ser preenchido pelo opener e então restaura (se houver rascunho)
+  var _openOrig = window.openModal;
+  window.openModal = function (id) {
+    var r = _openOrig.apply(this, arguments);
+    if (MODAIS[id]) {
+      delete base[id];
+      removerAviso(id);
+      var tok = (base['_t' + id] = (base['_t' + id] || 0) + 1);
+      setTimeout(function () {
+        if (base['_t' + id] !== tok || !aberto(id)) return;
+        var k = chave(id), s = k && getR(k);
+        if (s) restaurar(id, s);
+        setTimeout(function () { if (base['_t' + id] === tok && aberto(id)) base[id] = { k: chave(id), s: snapshot(id) }; }, 150);
+      }, 250);
+    }
+    return r;
+  };
+
+  // Ao fechar sem concluir: guarda o rascunho (só se algo foi alterado)
+  var _closeOrig = window.closeModal;
+  window.closeModal = function (id) {
+    if (MODAIS[id] && aberto(id) && !finalizando[id]) {
+      try {
+        var b = base[id], k = chave(id), s = snapshot(id);
+        if (b && k && b.k === k && s && !igual(s, b.s)) setR(k, s);
+      } catch (e) {}
+    }
+    if (MODAIS[id]) { base['_t' + id] = (base['_t' + id] || 0) + 1; delete base[id]; removerAviso(id); }
+    return _closeOrig.apply(this, arguments);
+  };
+
+  // Concluir o processo (salvar/enviar com sucesso) apaga o rascunho
+  function envolverConclusao(nome, id) {
+    var orig = window[nome];
+    if (typeof orig !== 'function') return;
+    window[nome] = async function () {
+      var k = chave(id);
+      finalizando[id] = true;
+      try {
+        var r = await orig.apply(this, arguments);
+        if (!aberto(id) && k) delR(k);
+        return r;
+      } finally { finalizando[id] = false; }
+    };
+  }
+  envolverConclusao('salvarBoleta', 'nova-boleta');
+  envolverConclusao('enviarParaAprovacao', 'nova-boleta');
+  envolverConclusao('salvarCadastro', 'novo-cadastro');
+
+  // Logout limpa todos os rascunhos
+  var _logoutOrig = window.fazerLogout;
+  if (typeof _logoutOrig === 'function') window.fazerLogout = function () {
+    var r = _logoutOrig.apply(this, arguments);
+    try { if (!(window.getToken && window.getToken())) sessionStorage.removeItem(LS); } catch (e) {}
+    return r;
+  };
 })();
 </script>
 </body>
