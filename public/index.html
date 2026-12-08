@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="gr-versao" content="2026-12-08.1">
+<meta name="gr-versao" content="2026-12-08.2">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MODO · RIR — Sistema de Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -10789,12 +10789,15 @@ async function cadConsultarCnpj(sobrescrever) {
     porCampo('nc-nome', j.razaoSocial, 'razão social');
     porCampo('nc-uf', j.uf, 'UF');
     porCampo('nc-mun', j.municipio, 'município');
+    porCampo('nc-ie', j.inscricaoEstadual, 'inscrição estadual');
     porCampo('nc-tel', j.telefone, 'telefone');
     porCampo('nc-email', j.email, 'e-mail');
     const sit = (j.situacao || '').toUpperCase();
     const alerta = sit && sit !== 'ATIVA' ? ' ⚠ Situação na Receita: ' + sit + '.' : '';
-    msg((preenchidos.length ? 'Preenchido pela Receita: ' + preenchidos.join(', ') + '.' : 'Dados da Receita conferidos (campos já preenchidos foram mantidos).')
-      + ' A Inscrição Estadual não vem da Receita — informe manualmente.' + alerta, alerta ? 'var(--red)' : 'var(--green)');
+    const faltam = [!j.inscricaoEstadual && 'inscrição estadual', !j.telefone && 'telefone', !j.email && 'e-mail'].filter(Boolean);
+    msg((preenchidos.length ? 'Preenchido automaticamente: ' + preenchidos.join(', ') + '.' : 'Dados conferidos (campos já preenchidos foram mantidos).')
+      + (faltam.length ? ' Não informado na base pública: ' + faltam.join(', ') + ' — preencha manualmente.' : '') + alerta,
+      alerta ? 'var(--red)' : 'var(--green)');
   } catch (e) {
     msg('Erro de conexão ao consultar o CNPJ.', 'var(--red)');
   } finally {
