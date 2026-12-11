@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="gr-versao" content="2026-12-11.1">
+<meta name="gr-versao" content="2026-12-11.2">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MODO · RIR — Sistema de Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -6413,7 +6413,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div>${(d.qtd||0).toLocaleString('pt-BR')} sc</div>
         <div style="font-size:9px;color:var(--n500)">${((d.kg||0)/1000).toFixed(1)} t</div>
       </td>
-      <td style="font-weight:700">R$ ${((d.bruta||0)/1000000).toFixed(1)}M</td>
+      <td style="font-weight:700;white-space:nowrap">R$ ${(d.bruta||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
       <td style="color:${cor};font-weight:700">R$ ${Math.abs(d.por_sc||0).toFixed(2).replace('.',',')}/sc</td>
       <td><span class="chip" style="background:${cbg};color:${cc}">${d.status||'Rascunho'}</span></td>
       <td style="display:flex;gap:4px;flex-wrap:wrap">
@@ -6734,7 +6734,7 @@ function _inserirRowBoleta(d) {
       <div style="font-size:9px;color:var(--n500)">${d.pess||''}</div>
     </td>
     <td style="white-space:nowrap"><div>${(d.qtd||0).toLocaleString('pt-BR')} sc</div><div style="font-size:9px;color:var(--n500)">${((d.kg||0)/1000).toFixed(1)} t</div></td>
-    <td style="font-weight:700">${(d.bruta||0)>0?'R$ '+((d.bruta||0)/1000000).toFixed(1)+'M':'—'}</td>
+    <td style="font-weight:700;white-space:nowrap">${(d.bruta||0)>0?'R$ '+(d.bruta||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'}</td>
     <td style="color:${(d.por_sc||0)>=0?'var(--green)':'var(--red)'};font-weight:700">${precoSc}</td>
     <td><span class="chip" style="background:${stCfg.bg};color:${stCfg.color}">${d.status}</span></td>
     <td style="display:flex;gap:4px;flex-wrap:wrap">
@@ -15444,7 +15444,7 @@ if (typeof dashRender === 'function') dashRender();
           '<td>' + (d.tipo || '') + mf + '</td>' +
           '<td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><div style="font-weight:600;font-size:11px">' + (d.contraparteNome || '—') + '</div></td>' +
           '<td style="white-space:nowrap"><div>' + (Number(d.pesoKg) / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' t</div><div style="font-size:9px;color:var(--n500)">' + (Number(d.quantidadeSc) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 }) + ' sc</div></td>' +
-          '<td style="font-weight:700">' + (Number(d.valorBruto) > 0 ? 'R$ ' + (Number(d.valorBruto) / 1000000).toFixed(1) + 'M' : '—') + '</td>' +
+          '<td style="font-weight:700;white-space:nowrap">' + (Number(d.valorBruto) > 0 ? 'R$ ' + Number(d.valorBruto).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—') + '</td>' +
           '<td><span class="chip" style="background:' + chip[0] + ';color:' + chip[1] + '">' + (LBL[d.status] || d.status) + '</span>' + edicaoHtml(d) + '</td>' +
           '<td><div style="display:flex;gap:4px;flex-wrap:wrap">' + acoes + '</div></td>' +
           '</tr>';
