@@ -70,6 +70,15 @@ export class PessoasController {
     res.send('﻿' + csv);
   }
 
+  /** Verificação proativa de duplicado: retorna o cadastro já existente com o mesmo CPF/CNPJ, ou null. */
+  @Get('checar-documento')
+  @ApiQuery({ name: 'doc', required: true })
+  @ApiQuery({ name: 'ignorarId', required: false })
+  @ApiOkResponse({ type: PessoaResponseDto })
+  checarDocumento(@Query('doc') doc: string, @Query('ignorarId') ignorarId?: string) {
+    return this.service.buscarPorDocumento(doc ?? '', ignorarId);
+  }
+
   @Get(':id')
   @ApiOkResponse({ type: PessoaResponseDto })
   findOne(@Param('id') id: string) {

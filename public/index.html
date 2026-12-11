@@ -3896,12 +3896,9 @@ const PARAM_DB = {
     { id:'c14', nome:'A. MOREIRA (ADENILSON)',       cnpj:'', contato:'Adenilson', fone:'', email:'', corr_pct:0.30, ativa:true },
   ],
 
-  vendedores: [
-    { id:'v1', nome:'RUBER DALLAMARIA',    cpf:'', cnpj:'', ie:'', municipio:'', uf:'', fone:'', email:'', ativo:true },
-    { id:'v2', nome:'RODRIGO CARDOSO',     cpf:'', cnpj:'', ie:'', municipio:'', uf:'', fone:'', email:'', ativo:true },
-    { id:'v3', nome:'ROSLER DALLAMARIA',   cpf:'', cnpj:'', ie:'', municipio:'', uf:'', fone:'', email:'', ativo:true },
-    { id:'v4', nome:'ADENILSON MOREIRA',   cpf:'', cnpj:'', ie:'', municipio:'', uf:'', fone:'', email:'', ativo:true },
-  ],
+  // Comerciais (responsáveis pela negociação): SEM dados no código.
+  // São puxados dos Usuários reais (/usuarios) em hidratarParametrizacoes().
+  vendedores: [],
 
   transp: [
     { id:'t1', nome:'Transportes Pantanal', cnpj:'23.456.789/0001-01', uf:'MT', frete_ref:3.40, ativa:true },
@@ -15109,6 +15106,19 @@ if (typeof dashRender === 'function') dashRender();
       return { id: t.id, nome: t.nome, cnpj: t.documento, uf: t.uf || '', frete_ref: 0, ativa: t.ativo };
     }));
 
+    // Comerciais responsáveis: puxados dos Usuários reais (/usuarios).
+    // Perfis aceitos como "comercial" da boleta: Comercial, Logística e Diretoria.
+    var PERFIS_COMERCIAL = { COMERCIAL: 1, LOGISTICA: 1, DIRETORIA: 1 };
+    var usrs = await getData('/usuarios?limit=100&ordenarPor=nome&ordenarDirecao=asc');
+    if (usrs.length) {
+      repl(PARAM_DB.vendedores, usrs
+        .filter(function (u) { return u.ativo && PERFIS_COMERCIAL[u.perfil]; })
+        .map(function (u) {
+          return { id: u.id, nome: u.nome, cpf: '', cnpj: '', ie: '', municipio: '', uf: '',
+                   fone: u.telefone || '', email: u.email || '', ativo: true };
+        }));
+    }
+
     // Parâmetros Financeiros (singleton)
     try {
       var rp = await window.apiFetch('/parametrizacoes/parametros-financeiros');
@@ -15154,6 +15164,30 @@ if (typeof dashRender === 'function') dashRender();
       window.hidratarParametrizacoes().then(function () {
         if (typeof renderParam === 'function' && typeof paramTabAtual !== 'undefined') renderParam(paramTabAtual);
       });
+    }
+  };
+
+  // Ao abrir a Nova Boleta, rebusca os comerciais dos Usuários reais,
+  // para que um comercial recém-cadastrado apareça sem recarregar a página.
+  var PERFIS_COMERCIAL_BOLETA = { COMERCIAL: 1, LOGISTICA: 1, DIRETORIA: 1 };
+  window.recarregarComerciaisBoleta = async function () {
+    if (typeof PARAM_DB === 'undefined') return;
+    var usrs = await getData('/usuarios?limit=100&ordenarPor=nome&ordenarDirecao=asc');
+    if (usrs.length) {
+      repl(PARAM_DB.vendedores, usrs
+        .filter(function (u) { return u.ativo && PERFIS_COMERCIAL_BOLETA[u.perfil]; })
+        .map(function (u) {
+          return { id: u.id, nome: u.nome, cpf: '', cnpj: '', ie: '', municipio: '', uf: '',
+                   fone: u.telefone || '', email: u.email || '', ativo: true };
+        }));
+    }
+    if (typeof sincronizarBoleta === 'function') sincronizarBoleta();
+  };
+  var _openModalOrig = window.openModal;
+  window.openModal = function (id) {
+    if (typeof _openModalOrig === 'function') _openModalOrig(id);
+    if (id === 'nova-boleta') {
+      try { window.recarregarComerciaisBoleta(); } catch (e) {}
     }
   };
 
@@ -21788,6 +21822,96 @@ if (typeof dashRender === 'function') dashRender();
     try { if (!(window.getToken && window.getToken())) sessionStorage.removeItem(LS); } catch (e) {}
     return r;
   };
+})();
+</script>
+
+<!-- ════════════════════════════════════════════════════════════════════
+     CADASTROS › aviso PROATIVO de duplicado por CPF/CNPJ (produtor rural = CPF).
+     Ao digitar o documento, consulta o backend e avisa se já existe cadastro;
+     bloqueia o salvar de duplicado (além da checagem do backend).
+     ==================================================================== -->
+<script>
+(function () {
+  'use strict';
+  var BASE = '/cadastros/pessoas/checar-documento';
+
+  window._cadAbrirExistente = function (id) {
+    if (typeof closeModal === 'function') closeModal('novo-cadastro');
+    if (typeof editarCadastro === 'function') editarCadastro(id);
+  };
+
+  function avisoEl() {
+    var el = document.getElementById('nc-dup-aviso');
+    if (!el) {
+      var anchor = document.getElementById('nc-cnpj-info');
+      if (!anchor || !anchor.parentNode) return null;
+      el = document.createElement('div');
+      el.id = 'nc-dup-aviso';
+      el.style.cssText = 'display:none;margin-top:6px;padding:8px 10px;border-radius:8px;font-size:11px;background:var(--redpale);border:1px solid #F3B4B4;color:#7A0000;font-weight:600';
+      anchor.parentNode.insertBefore(el, anchor.nextSibling);
+    }
+    return el;
+  }
+  function limparAviso() { var el = document.getElementById('nc-dup-aviso'); if (el) { el.style.display = 'none'; el.innerHTML = ''; } }
+
+  // Consulta o backend e retorna a pessoa duplicada (ou null). Só para 11 (CPF) ou 14 (CNPJ) dígitos.
+  async function buscarDup(d) {
+    if (d.length !== 11 && d.length !== 14) return null;
+    if (typeof window.apiFetch !== 'function') return null;
+    var q = BASE + '?doc=' + encodeURIComponent(d) + (window.cadEditandoId ? ('&ignorarId=' + encodeURIComponent(window.cadEditandoId)) : '');
+    var r = await window.apiFetch(q);
+    if (!r.ok) return null;
+    var txt = await r.text();
+    return txt ? JSON.parse(txt) : null;
+  }
+
+  window.cadCheckDuplicado = async function () {
+    var docEl = document.getElementById('nc-doc'); if (!docEl) return;
+    var d = (docEl.value || '').replace(/\D/g, '');
+    var el = avisoEl();
+    if (d.length !== 11 && d.length !== 14) { limparAviso(); return; }
+    try {
+      var p = await buscarDup(d);
+      if (p && p.id && el) {
+        el.style.display = '';
+        el.innerHTML = '<i class="ti ti-alert-triangle"></i> Já existe cadastro com este ' + (d.length === 11 ? 'CPF' : 'CNPJ') + ': <b>' + (p.codigo || '') + ' — ' + (p.nome || '') + '</b>'
+          + ' <button type="button" class="btn sm" style="margin-left:6px;font-size:10px" onclick="_cadAbrirExistente(\'' + p.id + '\')">Abrir existente</button>';
+      } else { limparAviso(); }
+    } catch (e) { limparAviso(); }
+  };
+
+  // Dispara a checagem junto do oninput do documento (debounce), sem quebrar a consulta CNPJ.
+  var _origAuto = window.cadCnpjAuto, _t = null;
+  window.cadCnpjAuto = function (el) {
+    if (typeof _origAuto === 'function') { try { _origAuto(el); } catch (e) {} }
+    clearTimeout(_t); _t = setTimeout(function () { window.cadCheckDuplicado(); }, 300);
+  };
+
+  // Limpa o aviso ao abrir Novo/Editar.
+  ['novoCadastro', 'editarCadastro'].forEach(function (fn) {
+    var o = window[fn];
+    if (typeof o === 'function') window[fn] = function () { limparAviso(); return o.apply(this, arguments); };
+  });
+
+  // Bloqueia o salvar de duplicado (mensagem imediata; não chega a enviar).
+  var _origSalvar = window.salvarCadastro;
+  window.salvarCadastro = async function () {
+    var docEl = document.getElementById('nc-doc');
+    var d = ((docEl && docEl.value) || '').replace(/\D/g, '');
+    if (d.length === 11 || d.length === 14) {
+      try {
+        var p = await buscarDup(d);
+        if (p && p.id) {
+          window.cadCheckDuplicado();
+          toast('Cadastro duplicado: já existe ' + (p.codigo || '') + ' — ' + (p.nome || '') + ' com este ' + (d.length === 11 ? 'CPF' : 'CNPJ') + '.', 'ti-alert-triangle');
+          return;
+        }
+      } catch (e) { /* se a checagem falhar, o backend ainda barra no POST */ }
+    }
+    return (typeof _origSalvar === 'function') ? _origSalvar.apply(this, arguments) : undefined;
+  };
+
+  console.log('%c[MODO·RIR] Cadastros › aviso de duplicado por CPF/CNPJ ativo.', 'color:#1A4A2A;font-weight:bold');
 })();
 </script>
 </body>

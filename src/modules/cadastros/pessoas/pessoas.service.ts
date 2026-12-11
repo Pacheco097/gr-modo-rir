@@ -271,21 +271,36 @@ export class PessoasService {
     return montarCodigoPessoa(tipo, maiorSeq + 1);
   }
 
+  /**
+   * Verificação PROATIVA (tela de cadastro): retorna o cadastro já existente com
+   * o mesmo CPF/CNPJ (comparando só os dígitos, ignora máscara), ou null. Serve
+   * tanto para CNPJ quanto para CPF (produtor rural). `ignorarId` exclui o próprio
+   * registro durante a edição.
+   */
+  async buscarPorDocumento(documento: string, ignorarId?: string): Promise<PessoaResponseDto | null> {
+    const existente = await this.encontrarPorDocumento(documento, ignorarId);
+    return existente ? PessoaResponseDto.fromEntity(existente) : null;
+  }
+
   private async garantirDocumentoUnico(documento: string, ignorarId?: string): Promise<void> {
-    if (await this.documentoExiste(documento, ignorarId)) {
-      throw new BadRequestException(`CPF/CNPJ ${documento} já cadastrado`);
+    const existente = await this.encontrarPorDocumento(documento, ignorarId);
+    if (existente) {
+      throw new BadRequestException(
+        `CPF/CNPJ ${documento} já cadastrado em ${existente.codigo} — ${existente.nome}`,
+      );
     }
   }
 
-  /** Deduplica por documento comparando apenas dígitos (ignora máscara). */
   private async documentoExiste(documento: string, ignorarId?: string): Promise<boolean> {
+    return (await this.encontrarPorDocumento(documento, ignorarId)) !== null;
+  }
+
+  /** Acha a pessoa (não deletada) com o mesmo documento, comparando só dígitos. */
+  private async encontrarPorDocumento(documento: string, ignorarId?: string) {
     const alvo = somenteDigitos(documento);
-    if (!alvo) return false;
-    const candidatos = await this.prisma.pessoa.findMany({
-      where: { deletedAt: null },
-      select: { id: true, documento: true },
-    });
-    return candidatos.some((c) => somenteDigitos(c.documento) === alvo && c.id !== ignorarId);
+    if (!alvo) return null;
+    const candidatos = await this.prisma.pessoa.findMany({ where: { deletedAt: null } });
+    return candidatos.find((c) => somenteDigitos(c.documento) === alvo && c.id !== ignorarId) ?? null;
   }
 
   private resolverTipo(raw: string): PessoaTipo | null {
