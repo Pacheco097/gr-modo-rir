@@ -16219,9 +16219,17 @@ if (typeof dashRender === 'function') dashRender();
     var modalidadeId = val('b-modalidade');
     if (!isUUID(modalidadeId)) erros.push('Selecione a Modalidade');
 
-    // Na EDIÇÃO mantém o comercial responsável original (quem edita não vira o responsável).
-    var comercialResponsavelId = (window._boletaEditId && window._boletaComercialId) ? window._boletaComercialId : usuarioLogadoId();
-    if (!comercialResponsavelId) erros.push('Sessão sem usuário — refaça o login');
+    // Comercial responsável: o SELECIONADO no dropdown (id do usuário cadastrado).
+    // Se nada for selecionado, mantém o original (edição) ou, por fim, o usuário logado.
+    var pessSelVal = (document.getElementById('b-pessoa') || {}).value || '';
+    var pessSelNome = pessSelVal.split('|')[0];
+    var vendSel = pessSelNome
+      ? (PARAM_DB.vendedores || []).find(function (v) { return v.nome === pessSelNome; })
+      : null;
+    var comercialResponsavelId = (vendSel && isUUID(vendSel.id))
+      ? vendSel.id
+      : ((window._boletaEditId && window._boletaComercialId) ? window._boletaComercialId : usuarioLogadoId());
+    if (!comercialResponsavelId) erros.push('Selecione o comercial responsável pela negociação');
 
     var qtd = num('b-qtd');
     if (qtd <= 0) erros.push('Informe a Quantidade');
@@ -16386,6 +16394,15 @@ if (typeof dashRender === 'function') dashRender();
       window._boletaUltEdicao = b.ultimaEdicaoEm || null;
       window._boletaStatusBackend = b.status;
       window._boletaComercialId = b.comercialResponsavelId || null;
+      // Pré-seleciona no dropdown o comercial responsável atual (se estiver na lista de Usuários).
+      try {
+        if (window._boletaComercialId && typeof window.recarregarComerciaisBoleta === 'function') {
+          await window.recarregarComerciaisBoleta();
+          var vAtual = (PARAM_DB.vendedores || []).find(function (v) { return v.id === window._boletaComercialId; });
+          var selP = document.getElementById('b-pessoa');
+          if (vAtual && selP) { selP.value = vAtual.nome + '|' + (vAtual.cpf || ''); if (typeof onPessoaChange === 'function') onPessoaChange(); }
+        }
+      } catch (e) {}
       var nd = document.getElementById('b-num-display');
       if (nd) {
         var ed = typeof window.boletaEdicaoTexto === 'function' ? window.boletaEdicaoTexto(b) : '';
